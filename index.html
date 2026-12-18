@@ -774,7 +774,7 @@
       margin: 0 auto;
       background: #ffffff;
       image-rendering: auto;
-      filter: none;
+      filter: drop-shadow(0 0 0.25px rgba(0, 0, 0, 0.55));
     }
 
     .pdf-canvas.inverted {
@@ -4845,7 +4845,7 @@
           const containerHeight = window.innerHeight || pdfContainer.clientHeight;
           if (containerWidth <= 0 || containerHeight <= 0) return;
 
-          // Renderização vetorial padrão Acrobat com alta densidade (outputScale >= 2.5)
+          // Renderização vetorial padrão Acrobat com densidade inteira exata (3x+)
           const unscaledViewport = page.getViewport({ scale: 1.0 });
           pdfBaseWidth = Math.max(1, unscaledViewport.width);
           pdfBaseHeight = Math.max(1, unscaledViewport.height);
@@ -4854,11 +4854,7 @@
           const renderScale = Math.max(0.25, pdfFitScale * zoomLevel);
           const viewport = page.getViewport({ scale: renderScale });
 
-          const rawOutputScale = Math.max(window.devicePixelRatio || 1, 2.5);
-          const maxDim = Math.max(viewport.width, viewport.height);
-          const outputScale = (maxDim * rawOutputScale > 8192)
-            ? Math.max(1, 8192 / maxDim)
-            : rawOutputScale;
+          const outputScale = Math.ceil(Math.max(window.devicePixelRatio || 1, 3));
 
           const backingWidth = Math.max(1, Math.floor(viewport.width * outputScale));
           const backingHeight = Math.max(1, Math.floor(viewport.height * outputScale));
@@ -4904,6 +4900,8 @@
               pdfCanvas.height = backingHeight;
               const mainCtx = pdfCanvas.getContext('2d');
               mainCtx.clearRect(0, 0, backingWidth, backingHeight);
+              mainCtx.imageSmoothingEnabled = true;
+              mainCtx.imageSmoothingQuality = 'high';
               mainCtx.drawImage(targetCanvas, 0, 0);
             }
             pdfCanvas.classList.toggle('inverted', isPdfInverted);
