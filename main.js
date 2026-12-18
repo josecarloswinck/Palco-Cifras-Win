@@ -6,6 +6,7 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
+    show: false,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -13,6 +14,8 @@ function createWindow() {
       nodeIntegration: false
     }
   });
+  win.maximize();
+  win.show();
   win.loadFile('index.html');
 }
 
