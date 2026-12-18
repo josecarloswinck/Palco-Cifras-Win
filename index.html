@@ -762,22 +762,22 @@
       overflow: auto;
       -webkit-overflow-scrolling: touch;
       z-index: 1;
-      display: block;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
     }
 
     .pdf-canvas {
       display: block;
-      position: absolute;
-      top: 0;
-      left: 0;
-      margin: 0;
+      position: relative;
+      flex: 0 0 auto;
+      margin: 0 auto;
       background: #ffffff;
-      transform-origin: top left;
-      filter: none;
+      filter: contrast(1.4) brightness(0.96);
     }
 
     .pdf-canvas.inverted {
-      filter: invert(1) hue-rotate(180deg);
+      filter: contrast(1.4) brightness(0.96) invert(1) hue-rotate(180deg);
     }
 
     .stage-empty {
@@ -892,9 +892,11 @@
 
     .bottom-progress-bar {
       position: fixed;
-      left: 10%;
+      left: 50%;
       right: auto;
-      width: 80%;
+      transform: translateX(-50%);
+      width: 80vw;
+      max-width: calc(100vw - 24px);
       bottom: calc(6px + env(safe-area-inset-bottom));
       height: 12px;
       z-index: 34;
@@ -1792,6 +1794,11 @@
       let swipeGesturesEnabled = true;
 
       let pdfFitScale = 1.0;
+      let pdfBaseWidth = 0;
+      let pdfBaseHeight = 0;
+      let lastPdfRenderWidth = 0;
+      let lastPdfRenderHeight = 0;
+      let lastPdfRenderZoom = 0;
       let controlsCollapsed = true;
       let controlsHideTimer = null;
       let countdownTimer = null;
@@ -2953,6 +2960,16 @@
         pdfContainer.scrollTop = 0;
       }
 
+      function syncBottomProgressBarWidth(renderedPdfWidth) {
+        if (!bottomProgressBar) return;
+        if (currentStageMode === 'pdf' && typeof renderedPdfWidth === 'number' && isFinite(renderedPdfWidth) && renderedPdfWidth > 0) {
+          const targetWidth = Math.max(80, Math.round(renderedPdfWidth * 0.8));
+          bottomProgressBar.style.width = targetWidth + 'px';
+        } else {
+          bottomProgressBar.style.width = '80vw';
+        }
+      }
+
       function applyZoomUI() {
         settingZoomLabel.textContent = Math.round(zoomLevel * 100) + '%';
         btnSettingZoomOut.disabled = zoomLevel <= 0.501;
@@ -2960,25 +2977,33 @@
 
         const containerWidth = window.innerWidth || pdfContainer.clientWidth;
         const containerHeight = window.innerHeight || pdfContainer.clientHeight;
-        if (pdfCanvas.width > 0 && pdfCanvas.height > 0 && containerWidth > 0 && containerHeight > 0) {
+        const baseW = pdfBaseWidth > 0 ? pdfBaseWidth : pdfCanvas.width;
+        const baseH = pdfBaseHeight > 0 ? pdfBaseHeight : pdfCanvas.height;
+
+        if (baseW > 0 && baseH > 0 && containerWidth > 0 && containerHeight > 0) {
           pdfFitScale = Math.min(
-            containerWidth / pdfCanvas.width,
-            containerHeight / pdfCanvas.height
+            containerWidth / baseW,
+            containerHeight / baseH
           );
-        }
 
-        const totalScale = pdfFitScale * zoomLevel;
-        pdfCanvas.style.transformOrigin = 'top left';
-        pdfCanvas.style.top = '0px';
-        pdfCanvas.style.left = '0px';
-        pdfCanvas.style.transform = `scale(${totalScale})`;
+          const totalScale = pdfFitScale * zoomLevel;
+          const renderedWidth = Math.max(1, Math.round(baseW * totalScale));
+          const renderedHeight = Math.max(1, Math.round(baseH * totalScale));
 
-        if (pdfCanvas.width > 0 && pdfCanvas.height > 0 && containerWidth > 0 && containerHeight > 0) {
-          const scaledWidth = pdfCanvas.width * totalScale;
-          const scaledHeight = pdfCanvas.height * totalScale;
-          pdfContainer.style.overflow = (scaledWidth > containerWidth + 1 || scaledHeight > containerHeight + 1)
+          pdfCanvas.style.transform = '';
+          pdfCanvas.style.transformOrigin = '';
+          pdfCanvas.style.top = '';
+          pdfCanvas.style.left = '';
+          pdfCanvas.style.width = renderedWidth + 'px';
+          pdfCanvas.style.height = renderedHeight + 'px';
+
+          pdfContainer.style.overflow = (renderedWidth > containerWidth + 1 || renderedHeight > containerHeight + 1)
             ? 'auto'
             : 'hidden';
+
+          syncBottomProgressBarWidth(renderedWidth);
+        } else {
+          syncBottomProgressBarWidth(0);
         }
       }
 
@@ -4776,6 +4801,14 @@
         const ctx = pdfCanvas.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, pdfCanvas.width, pdfCanvas.height);
         pdfCanvas.style.display = 'none';
+        pdfCanvas.style.width = '';
+        pdfCanvas.style.height = '';
+        pdfBaseWidth = 0;
+        pdfBaseHeight = 0;
+        lastPdfRenderWidth = 0;
+        lastPdfRenderHeight = 0;
+        lastPdfRenderZoom = 0;
+        syncBottomProgressBarWidth(0);
       }
 
       function showStageEmptyMessage(title, subtitle, showBackButton, detailHtml = '') {
@@ -4792,6 +4825,7 @@
           stageEmptyDetail.style.display = 'none';
         }
         btnStageBackToMain.style.display = showBackButton ? 'inline-flex' : 'none';
+        syncBottomProgressBarWidth(0);
       }
 
       async function drawPdfPageToCanvas(pdfDoc, token, forceResetScroll = true) {
@@ -4810,39 +4844,75 @@
           const containerHeight = window.innerHeight || pdfContainer.clientHeight;
           if (containerWidth <= 0 || containerHeight <= 0) return;
 
-          // Renderização vetorial nítida: scale 2.0 + intent: 'print' + transform: scale(...)
-          const scale = 2.0;
-          const viewport = page.getViewport({ scale });
+          // Renderização vetorial padrão Acrobat com alta densidade (outputScale >= 2.5)
+          const unscaledViewport = page.getViewport({ scale: 1.0 });
+          pdfBaseWidth = Math.max(1, unscaledViewport.width);
+          pdfBaseHeight = Math.max(1, unscaledViewport.height);
+          pdfFitScale = Math.min(containerWidth / pdfBaseWidth, containerHeight / pdfBaseHeight);
 
-          pdfCanvas.width = Math.max(1, Math.floor(viewport.width));
-          pdfCanvas.height = Math.max(1, Math.floor(viewport.height));
-          pdfCanvas.style.width = '';
-          pdfCanvas.style.height = '';
-          pdfCanvas.classList.toggle('inverted', isPdfInverted);
+          const renderScale = Math.max(0.25, pdfFitScale * zoomLevel);
+          const viewport = page.getViewport({ scale: renderScale });
 
-          currentStageMode = 'pdf';
-          stageEmpty.style.display = 'none';
-          pdfCanvas.style.display = 'block';
-          applyZoomUI();
-          if (forceResetScroll) resetPdfScrollToTopLeft();
+          const rawOutputScale = Math.max(window.devicePixelRatio || 1, 2.5);
+          const maxDim = Math.max(viewport.width, viewport.height);
+          const outputScale = (maxDim * rawOutputScale > 8192)
+            ? Math.max(1, 8192 / maxDim)
+            : rawOutputScale;
 
-          const ctx = pdfCanvas.getContext('2d');
-          ctx.clearRect(0, 0, pdfCanvas.width, pdfCanvas.height);
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
+          const backingWidth = Math.max(1, Math.floor(viewport.width * outputScale));
+          const backingHeight = Math.max(1, Math.floor(viewport.height * outputScale));
+          const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
 
           if (currentPdfRenderTask) {
             try { currentPdfRenderTask.cancel(); } catch (e) {}
+            currentPdfRenderTask = null;
           }
+
+          const isRedrawWhileVisible = (!forceResetScroll && pdfCanvas.style.display === 'block' && pdfCanvas.width > 0);
+          const targetCanvas = isRedrawWhileVisible ? document.createElement('canvas') : pdfCanvas;
+
+          targetCanvas.width = backingWidth;
+          targetCanvas.height = backingHeight;
+
+          if (!isRedrawWhileVisible) {
+            pdfCanvas.classList.toggle('inverted', isPdfInverted);
+            currentStageMode = 'pdf';
+            stageEmpty.style.display = 'none';
+            pdfCanvas.style.display = 'block';
+            applyZoomUI();
+            if (forceResetScroll) resetPdfScrollToTopLeft();
+          }
+
+          const ctx = targetCanvas.getContext('2d');
+          ctx.clearRect(0, 0, backingWidth, backingHeight);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
 
           currentPdfRenderTask = page.render({
             canvasContext: ctx,
+            transform: transform,
             viewport: viewport,
             intent: 'print'
           });
           await currentPdfRenderTask.promise;
+
           if (token === stageRenderToken) {
             currentPdfRenderTask = null;
+            if (isRedrawWhileVisible) {
+              pdfCanvas.width = backingWidth;
+              pdfCanvas.height = backingHeight;
+              const mainCtx = pdfCanvas.getContext('2d');
+              mainCtx.clearRect(0, 0, backingWidth, backingHeight);
+              mainCtx.drawImage(targetCanvas, 0, 0);
+            }
+            pdfCanvas.classList.toggle('inverted', isPdfInverted);
+            currentStageMode = 'pdf';
+            stageEmpty.style.display = 'none';
+            pdfCanvas.style.display = 'block';
+            lastPdfRenderWidth = containerWidth;
+            lastPdfRenderHeight = containerHeight;
+            lastPdfRenderZoom = zoomLevel;
+            applyZoomUI();
             if (forceResetScroll) {
               resetPdfScrollToTopLeft();
               requestAnimationFrame(() => resetPdfScrollToTopLeft());
@@ -5545,6 +5615,7 @@
         savePrefs();
         syncThemeAndSettingsUI();
         applyZoomUI();
+        schedulePdfRefit();
       });
 
       btnSettingZoomIn.addEventListener('click', () => {
@@ -5553,6 +5624,7 @@
         savePrefs();
         syncThemeAndSettingsUI();
         applyZoomUI();
+        schedulePdfRefit();
       });
 
       btnInvertOff.addEventListener('click', () => {
@@ -5677,9 +5749,14 @@
         }
       });
 
-      // Reajusta escala do canvas ao girar ou redimensionar
-      function schedulePdfRefit() {
+      // Reajusta escala do canvas ao girar, dar zoom ou redimensionar
+      function schedulePdfRefit(force = false) {
         if (activeScreen !== 'palco' || currentStageMode !== 'pdf' || !currentPdfDoc) return;
+        const cw = window.innerWidth || pdfContainer.clientWidth;
+        const ch = window.innerHeight || pdfContainer.clientHeight;
+        if (!force && cw === lastPdfRenderWidth && ch === lastPdfRenderHeight && zoomLevel === lastPdfRenderZoom) {
+          return;
+        }
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
           if (activeScreen === 'palco' && currentStageMode === 'pdf' && currentPdfDoc) {
