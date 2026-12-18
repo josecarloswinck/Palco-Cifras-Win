@@ -773,11 +773,12 @@
       flex: 0 0 auto;
       margin: 0 auto;
       background: #ffffff;
-      filter: contrast(1.4) brightness(0.96);
+      image-rendering: auto;
+      filter: none;
     }
 
     .pdf-canvas.inverted {
-      filter: contrast(1.4) brightness(0.96) invert(1) hue-rotate(180deg);
+      filter: invert(1) hue-rotate(180deg);
     }
 
     .stage-empty {
